@@ -11,18 +11,21 @@ name: Field release (official action)
 #     UNSIGNED package as a run artifact. The `manifests` job records each built
 #     package's complete manifest, sha256 and artifact identity, with the run's id,
 #     attempt and pins, in the run's field-expected-manifests artifact (for one module
-#     or all). Nothing is signed or published.
+#     or all). Nothing is signed or published. Reviewed sets are assembled from
+#     independent single-module runs by scripts/collect-expected-set.sh.
 #   Between the modes, OUTSIDE this catalog, those exact unsigned packages are
 #     signed offline or in Field's protected environment. They are committed at
-#     release/signed/<name>-<version>.lgx and pinned in release/signed/handoff-<run>.json
-#     (see RELEASE_SEQUENCE.md).
+#     release/signed/<name>-<version>.lgx and pinned in
+#     release/signed/handoff-set-<set sha256:16>.json, bound to the reviewed set
+#     release/expected/set.json (see RELEASE_SEQUENCE.md).
 #   mode: publish  Needs approval in the protected environment. The action builds
 #     again and calls scripts/field-external-sign.sh (signing_mode: external)
 #     BEFORE any publish step. That script only verifies; it does not sign. It
-#     refuses unless the committed signed package verifies, is signed by the
-#     expected public DID, and its complete manifest is identical to both the
-#     reviewed build-only manifest and the package just built. Only then does the
-#     action publish that signed package as <name>-v<version> and nudge rebuild-index.
+#     refuses unless the committed signed package is the one recorded for the
+#     reviewed set, verifies, is signed by the expected public DID, and its
+#     complete manifest is identical to both the reviewed build-only manifest and
+#     the package just built. Only then does the action publish that signed
+#     package as <name>-v<version> and nudge rebuild-index.
 on:
   workflow_dispatch:
     inputs:

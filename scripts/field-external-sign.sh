@@ -13,12 +13,15 @@
 # This script does not sign and holds, reads or receives no key. The package it hands
 # back is the reviewed build-only package, signed offline or in Field's protected
 # environment and committed at release/signed/<name>-<version>.lgx (version-specific,
-# immutable once committed, pinned by sha256 in release/signed/handoff-<build-only run id>.json).
+# immutable once committed, pinned by sha256 in release/signed/handoff-set-<set sha256:16>.json,
+# which is bound to the exact reviewed set release/expected/set.json).
 #
 # It refuses unless all of the following hold:
-#   - the run is a manual dispatch on main, and the submodule is the bound source revision;
+#   - the run is a manual dispatch on main of the canonical catalog repository
+#     (field-release.json catalogRepository), and the submodule is the bound source revision;
 #   - the new build is a catalogued module/version, and is unsigned;
-#   - the signed artifact is the committed file, with the recorded sha256 and size;
+#   - the signed artifact is the committed file, with the recorded sha256 and size, recorded for
+#     the exact reviewed set and signed from that set's set-A build-only run and unsigned package;
 #   - `lgx verify` passes, and the signer is exactly the expected public DID, which is also the
 #     only signer in logos-repo.json;
 #   - the complete manifest of the signed artifact equals the reviewed build-only manifest
@@ -34,7 +37,11 @@ canon() { jq -S . "$@"; }
 [[ "${GITHUB_REF:-}" == refs/heads/main ]] || die "publishing is allowed only from refs/heads/main (got ${GITHUB_REF:-unset})"
 [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || die "publishing is allowed only from a manual dispatch"
 for t in lgx jq git cmp sha256sum; do command -v "$t" >/dev/null || die "$t is not on PATH"; done
-[[ -f field-release.json && -f logos-repo.json && -f release/expected/provenance.json ]] || die "not in a catalog checkout with reviewed build-only manifests"
+[[ -f field-release.json && -f logos-repo.json && -f release/expected/set.json ]] || die "not in a catalog checkout with a reviewed build-only set"
+[[ "${GITHUB_REPOSITORY:-}" == "$(jq -r .catalogRepository field-release.json)" ]] \
+  || die "publishing is allowed only from $(jq -r .catalogRepository field-release.json) (got ${GITHUB_REPOSITORY:-unset})"
+set_f=release/expected/set.json
+set_sha="$(sha256sum "$set_f" | cut -d' ' -f1)"
 shopt -s nullglob
 records=(release/signed/handoff-*.json)
 (( ${#records[@]} > 0 )) || die "no signing handoff record in release/signed/"
@@ -55,9 +62,11 @@ jq -e --arg n "$name" --arg v "$version" \
   || die "$name $version is not a catalogued module/version in field-release.json"
 [[ -z "$(lgx signature "$LGX_PATH")" ]] || die "$m: the new build arrived already signed"
 
-# The reviewed build-only manifest.
+# The reviewed build-only manifest, pinned by the set.
 reviewed_f="release/expected/$m.manifest.json"
 [[ -f "$reviewed_f" ]] || die "$m: no reviewed build-only manifest $reviewed_f"
+[[ "$(sha256sum "$reviewed_f" | cut -d' ' -f1)" == "$(jq -r --arg m "$m" '.modules[$m].manifestSha256 // empty' "$set_f")" ]] \
+  || die "$m: $reviewed_f is not the manifest the reviewed set pins"
 reviewed="$(canon "$reviewed_f")"
 
 # The signed artifact: committed, version-specific, pinned by sha256 and size.
@@ -66,12 +75,13 @@ signed_f="release/signed/$m.lgx"
 git ls-files --error-unmatch -- "$signed_f" >/dev/null 2>&1 || die "$m: $signed_f is not committed"
 [[ -z "$(git status --porcelain -- "$signed_f")" ]] || die "$m: $signed_f differs from the commit"
 rec="$(jq -s -c --arg n "$name" --arg v "$version" \
-  '[.[] as $r | $r.packages[] | select(.name == $n and .version == $v) | . + {run: $r.buildOnlyRunId}]' "${records[@]}")"
+  '[.[] as $r | $r.packages[] | select(.name == $n and .version == $v) | . + {set: $r.expectedSet.sha256}]' "${records[@]}")"
 [[ "$(jq length <<<"$rec")" == 1 ]] || die "$m: the handoff records must list it exactly once"
-[[ "$(jq -r '.[0].run' <<<"$rec")" == "$(jq -r .runId release/expected/provenance.json)" ]] \
-  || die "$m: signed from another build-only run than the reviewed one"
-[[ "$(jq -r '.[0].unsignedSha256' <<<"$rec")" == "$(jq -r --arg m "$m" '.unsignedSha256[$m]' release/expected/provenance.json)" ]] \
-  || die "$m: not signed from the reviewed unsigned package"
+[[ "$(jq -r '.[0].set' <<<"$rec")" == "$set_sha" ]] || die "$m: signed for another set than the reviewed release/expected/set.json"
+[[ "$(jq -r '.[0].buildOnlyRunId' <<<"$rec")" == "$(jq -r --arg m "$m" '.modules[$m].A.runId' "$set_f")" ]] \
+  || die "$m: signed from another build-only run than the set's set A"
+[[ "$(jq -r '.[0].unsignedSha256' <<<"$rec")" == "$(jq -r --arg m "$m" '.modules[$m].A.unsignedSha256' "$set_f")" ]] \
+  || die "$m: not signed from the set's set-A unsigned package"
 [[ "$(jq -r '.[0].file' <<<"$rec")" == "$signed_f" ]] || die "$m: the handoff record names another file"
 [[ "$(sha256sum "$signed_f" | cut -d' ' -f1)" == "$(jq -r '.[0].sha256' <<<"$rec")" ]] || die "$m: signed artifact sha256 differs from its handoff record"
 [[ "$(wc -c < "$signed_f" | tr -d ' ')" == "$(jq -r '.[0].size' <<<"$rec")" ]] || die "$m: signed artifact size differs from its handoff record"
