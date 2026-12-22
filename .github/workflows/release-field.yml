@@ -18,14 +18,19 @@ name: Field release (official action)
 #     release/signed/<name>-<version>.lgx and pinned in
 #     release/signed/handoff-set-<set sha256:16>.json, bound to the reviewed set
 #     release/expected/set.json (see RELEASE_SEQUENCE.md).
-#   mode: publish  Needs approval in the protected environment. The action builds
-#     again and calls scripts/field-external-sign.sh (signing_mode: external)
-#     BEFORE any publish step. That script only verifies; it does not sign. It
-#     refuses unless the committed signed package is the one recorded for the
-#     reviewed set, verifies, is signed by the expected public DID, and its
-#     complete manifest is identical to both the reviewed build-only manifest and
-#     the package just built. Only then does the action publish that signed
-#     package as <name>-v<version> and nudge rebuild-index.
+#   mode: publish  Needs approval in the protected environment, from main of the
+#     canonical catalog repository. Before approval, plan requires the complete
+#     approved signed set (every catalogued module) and checks every release that
+#     already exists against its signed package. One module, or all, may then be
+#     published; a module can be retried on its own. The action builds again and
+#     calls scripts/field-external-sign.sh (signing_mode: external) BEFORE any
+#     publish step. That script only verifies; it does not sign. It refuses unless
+#     the committed signed package is the one recorded for the reviewed set,
+#     verifies, is signed by the expected public DID, and its complete manifest is
+#     identical to both the reviewed build-only manifest and the package just
+#     built. Only then does the action publish that signed package as
+#     <name>-v<version> and nudge rebuild-index. catalog-status then reports
+#     COMPLETE only if every catalogued module is published exactly as signed.
 on:
   workflow_dispatch:
     inputs:
@@ -72,13 +77,19 @@ jobs:
         if: inputs.mode == 'publish'
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Check the committed signed packages (publish)
+      - name: Check the committed signed set and the existing releases (publish)
         if: inputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
                   --no-link --print-out-paths)
+          # The complete approved signed set, whatever module this run publishes.
           PATH="$out/bin:$PATH" bash scripts/check-signed-packages.sh --require
+          # Every release that already exists must be exactly its signed package; anything else stops
+          # here, before approval (the action itself skips a published version without comparing it).
+          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --gate
       - name: Plan the module matrix
         id: plan
         env:
@@ -88,7 +99,8 @@ jobs:
           set -euo pipefail
           if [[ "$MODE" == publish ]]; then
             [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::publish only from main"; exit 1; }
-            [[ "$MODULE" == all ]] || { echo "::error::publish releases all four modules together"; exit 1; }
+            # One module may be (re)tried on its own: the steps above have already required the
+            # complete signed set and checked every existing release against its signed package.
           fi
           matrix=$(jq -c --arg m "$MODULE" \
             '{include: [.catalogued[] | select($m == "all" or .name == $m) | {name, path, version}]}' field-release.json)
@@ -221,3 +233,29 @@ jobs:
           name: field-expected-manifests
           path: ${{ runner.temp }}/expected
           retention-days: 30
+
+  # Publish runs end with the catalog's true state: COMPLETE only when every catalogued module has a
+  # release whose package is byte-for-byte its committed signed package. Anything less fails this
+  # job (PARTIAL k/n), so a partial catalog is never reported as complete.
+  catalog-status:
+    needs: [plan, release]
+    if: always() && inputs.mode == 'publish' && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify every published release against the signed set
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
+                  --no-link --print-out-paths)
+          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --complete
