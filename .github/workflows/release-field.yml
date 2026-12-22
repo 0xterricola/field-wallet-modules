@@ -109,6 +109,10 @@ jobs:
       && (inputs.mode == 'build-only' || needs.approve.result == 'success')
     strategy:
       fail-fast: false
+      # One module at a time: each leg's darwin-arm64 build asks for a hosted macOS runner, so
+      # this keeps one run's demand to one macOS runner at a time instead of four. It only
+      # lowers simultaneous demand; it cannot guarantee a runner is available.
+      max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
       contents: write
