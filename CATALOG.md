@@ -1,12 +1,15 @@
-# Field Wallet catalog
+# Terricola catalog
 
-`0xterricola/field-wallet-modules` is a fork of
+`0xterricola/terricola-modules` is a fork of
 [logos-co/logos-modules-release-base](https://github.com/logos-co/logos-modules-release-base)
-(`11382460`). It publishes four Field modules through the official
+(`11382460`). It releases through the official
 [logos-modules-release-action](https://github.com/logos-co/logos-modules-release-action), pinned to
-`2f90c4e2c5fe9299eea50928058ab993e0c3502a` (tag `v1.14`). Users add this repository by its raw URL:
+`2f90c4e2c5fe9299eea50928058ab993e0c3502a` (tag `v1.14`). It publishes independently built Logos
+Basecamp apps by 0xterricola, starting with the four Field and Testimonial packages below. Users add
+this repository by its raw URL (the canonical name, pinned as `catalogRepository` in
+`field-release.json`):
 
-    https://raw.githubusercontent.com/0xterricola/field-wallet-modules/main/logos-repo.json
+    https://raw.githubusercontent.com/0xterricola/terricola-modules/main/logos-repo.json
 
 ## Modules
 
