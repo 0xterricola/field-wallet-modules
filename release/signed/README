@@ -1,1 +1,2 @@
-Signed packages imported by scripts/import-signed-packages.sh go here, once per version (append-only).
+Signed packages imported by scripts/import-signed-packages.sh go here, once per version (append-only),
+with one handoff-set-<set sha256:16>.json per signed set.

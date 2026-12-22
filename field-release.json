@@ -1,5 +1,6 @@
 {
   "schemaVersion": 2,
+  "catalogRepository": "0xterricola/terricola-modules",
   "sourceRepository": "https://github.com/0xterricola/field-wallet",
   "submodule": "submodules/field-wallet",
   "sourceRevision": "56ac4efcf46989b5385a58e43af0162a5dbc4d17",

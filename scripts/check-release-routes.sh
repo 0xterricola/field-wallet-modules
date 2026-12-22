@@ -79,6 +79,9 @@ need = {
     "publish: ${{ inputs.mode == 'publish' }}": "publish must follow the explicit mode input",
     "default: build-only": "dispatch must default to build-only",
     "environment: " + b["publishEnvironment"]: "publishing must pass the protected environment",
+    "bash scripts/check-signed-packages.sh --require": "publish must require the complete signed set",
+    "bash scripts/check-published-releases.sh --gate": "publish must verify existing releases against the signed set",
+    "bash scripts/check-published-releases.sh --complete": "publish must end with the catalog completeness check",
 }
 for k, why in need.items():
     if k not in rel:

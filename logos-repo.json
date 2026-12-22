@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "name": "field-wallet",
-  "displayName": "Field Wallet",
-  "description": "Field Wallet for Logos Execution Zone: wallet and approval layer. Published by 0xterricola.",
-  "homepage": "https://github.com/0xterricola/field-wallet-modules",
-  "indexUrl": "https://github.com/0xterricola/field-wallet-modules/releases/download/index/index.json",
+  "name": "terricola-modules",
+  "displayName": "Terricola",
+  "description": "Independently published Logos Basecamp apps by 0xterricola.",
+  "homepage": "https://github.com/0xterricola/terricola-modules",
+  "indexUrl": "https://github.com/0xterricola/terricola-modules/releases/download/index/index.json",
   "trustedSigners": [
     {
       "name": "Field Wallet Release",

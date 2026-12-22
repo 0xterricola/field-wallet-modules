@@ -1,1 +1,2 @@
-Build-only manifests recorded by scripts/record-expected-manifests.sh go here.
+The reviewed build-only set goes here: set.json and one <name>-<version>.manifest.json per
+catalogued package, written by scripts/collect-expected-set.sh from independent single-module runs.
