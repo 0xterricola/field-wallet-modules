@@ -2,14 +2,16 @@ name: Field release (official action)
 
 # The only way this catalog builds or publishes packages: the official
 # logos-co/logos-modules-release-action release.yml, pinned to a reviewed commit,
-# over exactly the four Field module paths in field-release.json. Every job runs
+# over exactly the catalogued module paths in field-release.json (today the four
+# initial Field and Testimonial modules). Every job runs
 # GitHub-hosted. No signer, key, secret or repository variable is involved.
 #
 #   mode: build-only (default)  publish: false. Needs no signing configuration.
 #     The action builds, merges and `lgx verify`s each module and keeps the
-#     UNSIGNED package as a run artifact. The `manifests` job records each
-#     package's complete manifest and sha256 in the field-expected-manifests
-#     artifact. Nothing is signed or published.
+#     UNSIGNED package as a run artifact. The `manifests` job records each built
+#     package's complete manifest, sha256 and artifact identity, with the run's id,
+#     attempt and pins, in the run's field-expected-manifests artifact (for one module
+#     or all). Nothing is signed or published.
 #   Between the modes, OUTSIDE this catalog, those exact unsigned packages are
 #     signed offline or in Field's protected environment. They are committed at
 #     release/signed/<name>-<version>.lgx and pinned in release/signed/handoff-<run>.json
@@ -25,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       module:
-        description: "Module to build (all = the four Field modules)."
+        description: "Module to build (all = every catalogued module)."
         type: choice
         default: all
         options: [all, field_wallet, field_wallet_ui, testimonial, testimonial_ui]
@@ -128,10 +130,19 @@ jobs:
       signing_mode: external
       signing_command: bash scripts/field-external-sign.sh
 
+  # Every successful build-only run, of one module or of all, records what it built: each
+  # package's complete canonical manifest and exact unsigned sha256, and the identity of the run
+  # (id, attempt), of each package artifact (name, id, digest) and of the pins (catalog commit,
+  # source revision and tree, official action, release tool, lgx). One field-expected-manifests
+  # artifact per run. scripts/collect-expected-set.sh assembles reviewed sets from these, one
+  # independently validated run per module; nothing here signs or publishes.
   manifests:
     needs: [plan, release]
-    if: inputs.mode == 'build-only' && inputs.module == 'all' && needs.release.result == 'success'
+    if: inputs.mode == 'build-only' && needs.release.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -140,39 +151,67 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install lgx (pinned)
+        id: lgx
         run: |
           out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
                   --no-link --print-out-paths)
           echo "$out/bin" >> "$GITHUB_PATH"
+          echo "store=$out" >> "$GITHUB_OUTPUT"
       - name: Download the unsigned build-only packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ${{ runner.temp }}/pkgs
           merge-multiple: true
-      - name: Extract the package manifests
+      - name: Extract the package manifests and record the run
         env:
           OUT: ${{ runner.temp }}/expected
           PKGS: ${{ runner.temp }}/pkgs
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          MODULE: ${{ inputs.module }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          LGX_STORE: ${{ steps.lgx.outputs.store }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
-          echo '{}' > "$RUNNER_TEMP/unsigned.json"
-          for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); do
+          [[ "$GITHUB_REPOSITORY" == "$(jq -r .catalogRepository field-release.json)" ]] \
+            || { echo "::error::not the canonical catalog repository"; exit 1; }
+          sub="$(jq -r .submodule field-release.json)"
+          rev="$(jq -r .sourceRevision field-release.json)"
+          [[ "$(git ls-files --stage -- "$sub" | awk '{print $1" "$2}')" == "160000 $rev" ]] \
+            || { echo "::error::$sub is not pinned to $rev"; exit 1; }
+          arts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --paginate \
+                    --jq '.artifacts[] | {name, id, digest, expired, run: .workflow_run.id}' | jq -s .)"
+          echo '{}' > "$RUNNER_TEMP/packages.json"
+          for m in $(jq -r '.include[] | "\(.name)-\(.version)"' <<<"$MATRIX"); do
             lgx="$PKGS/$m.lgx"
             [[ -f "$lgx" ]] || { echo "::error::no unsigned package $m.lgx from the build"; exit 1; }
             lgx verify "$lgx"
             [[ -z "$(lgx signature "$lgx")" ]] || { echo "::error::$m.lgx is signed in a build-only run"; exit 1; }
             lgx manifest "$lgx" --json | jq -S . > "$OUT/$m.manifest.json"
-            sum="$(sha256sum "$lgx" | cut -d' ' -f1)"
-            jq --arg m "$m" --arg s "$sum" '.[$m] = $s' "$RUNNER_TEMP/unsigned.json" > "$RUNNER_TEMP/u.tmp"
-            mv "$RUNNER_TEMP/u.tmp" "$RUNNER_TEMP/unsigned.json"
-            echo "$m  sha256 $sum  root $(jq -r '.hashes.root // "?"' "$OUT/$m.manifest.json")"
+            a="$(jq -c --arg m "$m" --argjson r "$GITHUB_RUN_ID" '[.[] | select(.name == $m and .run == $r and .expired == false)]' <<<"$arts")"
+            [[ "$(jq length <<<"$a")" == 1 ]] || { echo "::error::expected exactly one live artifact $m in this run"; exit 1; }
+            jq -S --arg m "$m" --arg s "$(sha256sum "$lgx" | cut -d' ' -f1)" --arg z "$(stat -c%s "$lgx")" \
+                  --slurpfile man "$OUT/$m.manifest.json" --argjson a "$(jq '.[0]' <<<"$a")" \
+              '.[$m] = {name: $man[0].name, version: $man[0].version, unsignedSha256: $s, size: ($z | tonumber),
+                        manifestRoot: ($man[0].hashes.root // null),
+                        artifactName: $a.name, artifactId: $a.id, artifactDigest: $a.digest}' \
+              "$RUNNER_TEMP/packages.json" > "$RUNNER_TEMP/p.tmp"
+            mv "$RUNNER_TEMP/p.tmp" "$RUNNER_TEMP/packages.json"
+            echo "$m  sha256 $(jq -r --arg m "$m" '.[$m].unsignedSha256' "$RUNNER_TEMP/packages.json")  artifact $(jq -r '.[0].id' <<<"$a")"
           done
-          jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
-                --arg src "$(jq -r .sourceRevision field-release.json)" \
-                --slurpfile u "$RUNNER_TEMP/unsigned.json" \
-            '{mode: "build-only", module: "all", catalogCommit: $sha, runId: $run, sourceRevision: $src,
-              unsignedSha256: $u[0]}' > "$OUT/provenance.json"
+          jq -n -S --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg att "$RUN_ATTEMPT" --arg mod "$MODULE" \
+                --arg wf "$GITHUB_WORKFLOW_REF" --arg store "$LGX_STORE" \
+                --slurpfile fr field-release.json --slurpfile p "$RUNNER_TEMP/packages.json" \
+            '{schemaVersion: 2, mode: "build-only", module: $mod, repository: $fr[0].catalogRepository,
+              catalogCommit: $sha, workflowRef: $wf,
+              runId: $run, runAttempt: ($att | tonumber),
+              sourceRevision: $fr[0].sourceRevision, sourceTree: $fr[0].sourceTree,
+              officialAction: $fr[0].officialAction.sha, releaseTool: $fr[0].releaseTool.sha,
+              lgx: {repository: "logos-co/logos-package", rev: "4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c", storePath: $store},
+              variants: $fr[0].variants, packages: $p[0],
+              unsignedSha256: ($p[0] | with_entries(.value = .value.unsignedSha256))}' > "$OUT/provenance.json"
+          cat "$OUT/provenance.json"
       - name: Keep the manifests for review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
