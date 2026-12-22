@@ -16,3 +16,6 @@
 ; After cloning a fork, materialise the submodule working trees with:
 ;
 ;   git submodule update --init --recursive
+[submodule "submodules/field-wallet"]
+	path = submodules/field-wallet
+	url = https://github.com/0xterricola/field-wallet

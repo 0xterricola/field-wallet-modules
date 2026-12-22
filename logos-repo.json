@@ -1,9 +1,14 @@
 {
   "schemaVersion": 1,
-  "name": "CHANGE-ME-modules",
-  "displayName": "CHANGE ME — My Logos Modules",
-  "description": "A short human description of this module catalog.",
-  "homepage": "https://example.com/modules",
-  "indexUrl": "https://github.com/CHANGE-ME-OWNER/CHANGE-ME-REPO/releases/download/index/index.json",
-  "trustedSigners": []
+  "name": "field-wallet",
+  "displayName": "Field Wallet",
+  "description": "Field Wallet for Logos Execution Zone: wallet and approval layer. Published by 0xterricola.",
+  "homepage": "https://github.com/0xterricola/field-wallet-modules",
+  "indexUrl": "https://github.com/0xterricola/field-wallet-modules/releases/download/index/index.json",
+  "trustedSigners": [
+    {
+      "name": "Field Wallet Release",
+      "did": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ilg5aV9PT0JZN1F0X0RDVzlpUlhnMzRkM2pfQ1ZOR3A3QzZpSWZFOGlFcFkifQ"
+    }
+  ]
 }

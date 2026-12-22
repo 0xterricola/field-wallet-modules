@@ -1,0 +1,177 @@
+name: Field release (official action)
+
+# The only way this catalog builds or publishes packages: the official
+# logos-co/logos-modules-release-action release.yml, pinned to a reviewed commit,
+# over exactly the four Field module paths in field-release.json. Every job runs
+# GitHub-hosted. No signer, key, secret or repository variable is involved.
+#
+#   mode: build-only (default)  publish: false. Needs no signing configuration.
+#     The action builds, merges and `lgx verify`s each module and keeps the
+#     UNSIGNED package as a run artifact. The `manifests` job records each
+#     package's complete manifest and sha256 in the field-expected-manifests
+#     artifact. Nothing is signed or published.
+#   Between the modes, OUTSIDE this catalog, those exact unsigned packages are
+#     signed offline or in Field's protected environment. They are committed at
+#     release/signed/<name>-<version>.lgx and pinned in release/signed/handoff-<run>.json
+#     (see RELEASE_SEQUENCE.md).
+#   mode: publish  Needs approval in the protected environment. The action builds
+#     again and calls scripts/field-external-sign.sh (signing_mode: external)
+#     BEFORE any publish step. That script only verifies; it does not sign. It
+#     refuses unless the committed signed package verifies, is signed by the
+#     expected public DID, and its complete manifest is identical to both the
+#     reviewed build-only manifest and the package just built. Only then does the
+#     action publish that signed package as <name>-v<version> and nudge rebuild-index.
+on:
+  workflow_dispatch:
+    inputs:
+      module:
+        description: "Module to build (all = the four Field modules)."
+        type: choice
+        default: all
+        options: [all, field_wallet, field_wallet_ui, testimonial, testimonial_ui]
+      mode:
+        description: "build-only builds and verifies, unsigned, and publishes nothing. publish signs externally and publishes."
+        type: choice
+        default: build-only
+        options: [build-only, publish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: field-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      variants: ${{ steps.plan.outputs.variants }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+      - name: Check the release routes
+        run: bash scripts/check-release-routes.sh
+      - name: Check the source binding
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == publish ]]; then bash scripts/check-source-binding.sh --publish
+          else bash scripts/check-source-binding.sh; fi
+      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
+        if: inputs.mode == 'publish'
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the committed signed packages (publish)
+        if: inputs.mode == 'publish'
+        run: |
+          set -euo pipefail
+          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
+                  --no-link --print-out-paths)
+          PATH="$out/bin:$PATH" bash scripts/check-signed-packages.sh --require
+      - name: Plan the module matrix
+        id: plan
+        env:
+          MODULE: ${{ inputs.module }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == publish ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::publish only from main"; exit 1; }
+            [[ "$MODULE" == all ]] || { echo "::error::publish releases all four modules together"; exit 1; }
+          fi
+          matrix=$(jq -c --arg m "$MODULE" \
+            '{include: [.catalogued[] | select($m == "all" or .name == $m) | {name, path, version}]}' field-release.json)
+          [[ "$(jq '.include | length' <<<"$matrix")" -ge 1 ]] || { echo "::error::no module named $MODULE"; exit 1; }
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "variants=$(jq -r .variants field-release.json)" >> "$GITHUB_OUTPUT"
+          jq -r '.include[] | "\(.name) \(.version)  \(.path)"' <<<"$matrix"
+
+  approve:
+    if: inputs.mode == 'publish'
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: field-catalog-publish
+    steps:
+      - name: Approved
+        run: echo "publish approved for catalog commit $GITHUB_SHA"
+
+  release:
+    needs: [plan, approve]
+    if: >-
+      always()
+      && needs.plan.result == 'success'
+      && (inputs.mode == 'build-only' || needs.approve.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: write
+    uses: logos-co/logos-modules-release-action/.github/workflows/release.yml@2f90c4e2c5fe9299eea50928058ab993e0c3502a
+    with:
+      module_path: ${{ matrix.path }}
+      variants: ${{ needs.plan.outputs.variants }}
+      publish: ${{ inputs.mode == 'publish' }}
+      # build-only always builds; publish never replaces an existing <name>-v<version>.
+      skip_if_published: ${{ inputs.mode == 'publish' }}
+      # External mode: the action's signing step runs this verifier, which hands back the
+      # committed, reviewed signed package. Skipped entirely when publish is false.
+      signing_mode: external
+      signing_command: bash scripts/field-external-sign.sh
+
+  manifests:
+    needs: [plan, release]
+    if: inputs.mode == 'build-only' && inputs.module == 'all' && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install lgx (pinned)
+        run: |
+          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
+                  --no-link --print-out-paths)
+          echo "$out/bin" >> "$GITHUB_PATH"
+      - name: Download the unsigned build-only packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/pkgs
+          merge-multiple: true
+      - name: Extract the package manifests
+        env:
+          OUT: ${{ runner.temp }}/expected
+          PKGS: ${{ runner.temp }}/pkgs
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          echo '{}' > "$RUNNER_TEMP/unsigned.json"
+          for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); do
+            lgx="$PKGS/$m.lgx"
+            [[ -f "$lgx" ]] || { echo "::error::no unsigned package $m.lgx from the build"; exit 1; }
+            lgx verify "$lgx"
+            [[ -z "$(lgx signature "$lgx")" ]] || { echo "::error::$m.lgx is signed in a build-only run"; exit 1; }
+            lgx manifest "$lgx" --json | jq -S . > "$OUT/$m.manifest.json"
+            sum="$(sha256sum "$lgx" | cut -d' ' -f1)"
+            jq --arg m "$m" --arg s "$sum" '.[$m] = $s' "$RUNNER_TEMP/unsigned.json" > "$RUNNER_TEMP/u.tmp"
+            mv "$RUNNER_TEMP/u.tmp" "$RUNNER_TEMP/unsigned.json"
+            echo "$m  sha256 $sum  root $(jq -r '.hashes.root // "?"' "$OUT/$m.manifest.json")"
+          done
+          jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+                --arg src "$(jq -r .sourceRevision field-release.json)" \
+                --slurpfile u "$RUNNER_TEMP/unsigned.json" \
+            '{mode: "build-only", module: "all", catalogCommit: $sha, runId: $run, sourceRevision: $src,
+              unsignedSha256: $u[0]}' > "$OUT/provenance.json"
+      - name: Keep the manifests for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: field-expected-manifests
+          path: ${{ runner.temp }}/expected
+          retention-days: 30

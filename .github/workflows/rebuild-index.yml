@@ -1,13 +1,10 @@
 name: Rebuild index
 
-# Regenerates the rolling `index` release (index.json — the catalog
-# clients fetch) whenever a per-module release fires the
-# `rebuild-index` repository_dispatch event. Also runs on a six-hourly
-# schedule as a catch-up so a missed dispatch can't strand the catalog,
-# and can be kicked manually from the Actions UI.
-#
-# Thin passthrough to the versioned action — nothing to configure here.
-
+# From logos-modules-release-base (11382460), with the reusable workflow pinned to the reviewed
+# commit of logos-co/logos-modules-release-action. Rebuilds the rolling `index` release
+# (index.json) from every <name>-v<version> release that release-field.yml published through the
+# official action. The action also dispatches this after each publish. No secrets are passed:
+# no storage upload, and the Nix cache is read-only.
 on:
   workflow_dispatch:
     inputs:
@@ -20,14 +17,16 @@ on:
   schedule:
     - cron: '17 */6 * * *'
 
-# Forked repos default to a read-only GITHUB_TOKEN.
 permissions:
   contents: write
 
+concurrency:
+  group: rebuild-index
+  cancel-in-progress: false
+
 jobs:
   rebuild:
-    uses: logos-co/logos-modules-release-action/.github/workflows/rebuild-index.yml@v1
+    uses: logos-co/logos-modules-release-action/.github/workflows/rebuild-index.yml@2f90c4e2c5fe9299eea50928058ab993e0c3502a
     with:
-      # Unset means GitHub-hosted; see "Runners and the Nix cache" in the README.
       runner: ${{ vars.RELEASE_RUNNER }}
       full_rebuild: ${{ inputs.full_rebuild == true }}
