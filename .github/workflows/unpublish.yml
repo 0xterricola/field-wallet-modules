@@ -1,16 +1,8 @@
 name: Unpublish module / version
 
-# Manually REMOVE releases from this catalog: a whole module (every
-# version) or one specific version. Deletes the GitHub release(s),
-# optionally their git tags, then rebuilds index.json so clients stop
-# offering the removed package(s).
-#
-# DESTRUCTIVE + IRREVERSIBLE. Run once with `dry_run: true` first to
-# see exactly which releases match. The rolling `index` release is
-# hard-guarded against deletion by the action.
-#
-# Thin wrapper — the actual logic lives in the versioned action.
-
+# From logos-modules-release-base (11382460), pinned to the reviewed official action. Removes
+# releases only (it never publishes). Defaults to a dry run; a real removal needs dry_run
+# unticked by a maintainer.
 on:
   workflow_dispatch:
     inputs:
@@ -30,16 +22,14 @@ on:
       dry_run:
         description: "List what would be deleted and stop (no changes)."
         type: boolean
-        default: false
+        default: true
 
-# Deleting releases/tags + dispatching the index rebuild needs write;
-# forked repos default to a read-only GITHUB_TOKEN.
 permissions:
   contents: write
 
 jobs:
   unpublish:
-    uses: logos-co/logos-modules-release-action/.github/workflows/unpublish.yml@v1
+    uses: logos-co/logos-modules-release-action/.github/workflows/unpublish.yml@2f90c4e2c5fe9299eea50928058ab993e0c3502a
     with:
       module:      ${{ inputs.module }}
       version:     ${{ inputs.version }}
